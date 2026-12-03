@@ -1,0 +1,12 @@
+# Archivos generados por Maven
+target/
+
+# Archivos privados de NetBeans
+nbproject/private/
+
+# Archivos compilados de Java
+*.class
+
+# Archivos del sistema
+.DS_Store
+Thumbs.db
