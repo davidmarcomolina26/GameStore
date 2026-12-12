@@ -9,16 +9,24 @@ package gamestore.persistencia;
  * @author david
  */
 
+/*
+ * Click nbfs://nbhost/SystemFileSystem/Templates/Licenses/license-default.txt to change this license
+ * Click nbfs://nbhost/SystemFileSystem/Templates/Classes/Class.java to edit this template
+ */
+
 import gamestore.modelo.LineaPedido;
 import gamestore.modelo.Pedido;
 import gamestore.modelo.Promocion;
 import gamestore.modelo.Producto;
+import gamestore.modelo.EstadoPedido;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Gestiona las operaciones de persistencia de los pedidos.
@@ -28,10 +36,10 @@ public class PedidoDAO {
     private final ProductoDAO productoDAO = new ProductoDAO();
     private final LineaPedidoDAO lineaPedidoDAO = new LineaPedidoDAO();
 
-    
+
     //Registra un pedido completo y actualiza el inventario.
     //Todas las operaciones se realizan dentro de una única transacción.
-    
+
     public void insertar(Pedido pedido) throws SQLException {
 
         if (pedido == null) {
@@ -76,6 +84,8 @@ public class PedidoDAO {
             try {
                 int idPedido = insertarCabecera(conexion, pedido);
 
+                List<Integer> idsLineas = new ArrayList<>();
+
                 for (LineaPedido linea : pedido.getLineas()) {
 
                     Producto producto = linea.getProducto();
@@ -99,10 +109,15 @@ public class PedidoDAO {
                             linea
                     );
 
-                    linea.asignarIdLinea(idLinea);
+                    idsLineas.add(idLinea);
                 }
 
                 conexion.commit();
+
+                // Asignar los identificadores una vez confirmada la transacción.
+                for (int i = 0; i < pedido.getLineas().size(); i++) {
+                    pedido.getLineas().get(i).asignarIdLinea(idsLineas.get(i));
+                }
 
                 pedido.asignarIdPedido(idPedido);
 
@@ -120,7 +135,7 @@ public class PedidoDAO {
     }
 
     //Inserta la cabecera del pedido y devuelve su identificador.
-     
+
     private int insertarCabecera(
             Connection conexion,
             Pedido pedido) throws SQLException {
@@ -175,5 +190,216 @@ public class PedidoDAO {
 
         throw new SQLException(
                 "No se pudo recuperar el identificador del pedido.");
+    }
+
+    //Actualizacion
+
+    //Cancela un pedido confirmado y devuelve sus productos al inventario dentro de una única transacción.
+
+    public void cancelar(int idPedido) throws SQLException {
+
+        if (idPedido <= 0) {
+            throw new IllegalArgumentException(
+                    "El identificador debe ser positivo.");
+        }
+
+        try (Connection conexion = ConexionBD.obtenerConexion()) {
+
+            conexion.setAutoCommit(false);
+
+            try {
+                // Comprobar el estado actual del pedido.
+                String sqlEstado = """
+                        SELECT estado
+                        FROM pedido
+                        WHERE id_pedido = ?;
+                        """;
+
+                String estado;
+
+                try (PreparedStatement sentencia =
+                             conexion.prepareStatement(sqlEstado)) {
+
+                    sentencia.setInt(1, idPedido);
+
+                    try (ResultSet resultado = sentencia.executeQuery()) {
+
+                        if (!resultado.next()) {
+                            throw new SQLException(
+                                    "No existe el pedido " + idPedido);
+                        }
+
+                        estado = resultado.getString("estado");
+                    }
+                }
+
+                if (!EstadoPedido.CONFIRMADO.name().equals(estado)) {
+                    throw new IllegalStateException(
+                            "Solo se pueden cancelar pedidos confirmados.");
+                }
+
+                // Recuperar los productos y cantidades del pedido.
+                String sqlLineas = """
+                        SELECT id_producto, cantidad
+                        FROM linea_pedido
+                        WHERE id_pedido = ?;
+                        """;
+
+                List<int[]> lineas = new ArrayList<>();
+
+                try (PreparedStatement sentencia =
+                             conexion.prepareStatement(sqlLineas)) {
+
+                    sentencia.setInt(1, idPedido);
+
+                    try (ResultSet resultado = sentencia.executeQuery()) {
+
+                        while (resultado.next()) {
+                            lineas.add(new int[]{
+                                resultado.getInt("id_producto"),
+                                resultado.getInt("cantidad")
+                            });
+                        }
+                    }
+                }
+
+                if (lineas.isEmpty()) {
+                    throw new SQLException(
+                            "El pedido no contiene líneas de productos.");
+                }
+
+                // Devolver las unidades al inventario.
+
+                for (int[] linea : lineas) {
+                    productoDAO.aumentarStock(
+                            conexion,
+                            linea[0],
+                            linea[1]
+                    );
+                }
+
+                // Cambiar el estado del pedido.
+                String sqlCancelar = """
+                        UPDATE pedido
+                        SET estado = 'CANCELADO'
+                        WHERE id_pedido = ?
+                          AND estado = 'CONFIRMADO';
+                        """;
+
+                try (PreparedStatement sentencia =
+                             conexion.prepareStatement(sqlCancelar)) {
+
+                    sentencia.setInt(1, idPedido);
+
+                    if (sentencia.executeUpdate() != 1) {
+                        throw new SQLException(
+                                "No se pudo cancelar el pedido.");
+                    }
+                }
+
+                conexion.commit();
+
+            } catch (SQLException | RuntimeException ex) {
+
+                try {
+                    conexion.rollback();
+                } catch (SQLException errorRollback) {
+                    ex.addSuppressed(errorRollback);
+                }
+
+                throw ex;
+            }
+        }
+    }
+
+    //Avanza el estado de un pedido respetando las transiciones permitidas.
+    //CONFIRMADO -> EN_PREPARACION
+    //EN_PREPARACION -> ENTREGADO
+    //La cancelación debe realizarse mediante cancelar().
+
+    public void cambiarEstado(
+            int idPedido,
+            EstadoPedido nuevoEstado) throws SQLException {
+
+        if (idPedido <= 0 || nuevoEstado == null) {
+            throw new IllegalArgumentException(
+                    "Los datos del pedido no son válidos.");
+        }
+
+        try (Connection conexion = ConexionBD.obtenerConexion()) {
+
+            conexion.setAutoCommit(false);
+
+            try {
+                String sqlConsulta = """
+                        SELECT estado
+                        FROM pedido
+                        WHERE id_pedido = ?;
+                        """;
+
+                EstadoPedido estadoActual;
+
+                try (PreparedStatement sentencia =
+                             conexion.prepareStatement(sqlConsulta)) {
+
+                    sentencia.setInt(1, idPedido);
+
+                    try (ResultSet resultado = sentencia.executeQuery()) {
+
+                        if (!resultado.next()) {
+                            throw new SQLException(
+                                    "No existe el pedido " + idPedido);
+                        }
+
+                        estadoActual = EstadoPedido.valueOf(
+                                resultado.getString("estado"));
+                    }
+                }
+
+                boolean permitido
+                        = (estadoActual == EstadoPedido.CONFIRMADO
+                        && nuevoEstado == EstadoPedido.EN_PREPARACION)
+                        || (estadoActual == EstadoPedido.EN_PREPARACION
+                        && nuevoEstado == EstadoPedido.ENTREGADO);
+
+                if (!permitido) {
+                    throw new IllegalStateException(
+                            "No se puede cambiar el pedido de "
+                            + estadoActual + " a " + nuevoEstado);
+                }
+
+                String sqlActualizar = """
+                        UPDATE pedido
+                        SET estado = ?
+                        WHERE id_pedido = ?
+                          AND estado = ?;
+                        """;
+
+                try (PreparedStatement sentencia =
+                             conexion.prepareStatement(sqlActualizar)) {
+
+                    sentencia.setString(1, nuevoEstado.name());
+                    sentencia.setInt(2, idPedido);
+                    sentencia.setString(3, estadoActual.name());
+
+                    if (sentencia.executeUpdate() != 1) {
+                        throw new SQLException(
+                                "No se pudo actualizar el estado del pedido.");
+                    }
+                }
+
+                conexion.commit();
+
+            } catch (SQLException | RuntimeException ex) {
+
+                try {
+                    conexion.rollback();
+                } catch (SQLException errorRollback) {
+                    ex.addSuppressed(errorRollback);
+                }
+
+                throw ex;
+            }
+        }
     }
 }

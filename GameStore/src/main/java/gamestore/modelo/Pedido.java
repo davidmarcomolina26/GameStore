@@ -49,7 +49,41 @@ public class Pedido {
         this.totalCentimos = Math.subtractExact(
                 subtotalCentimos, descuentoCentimos);
     }
+    
+    //Constructor para crear un pedido nuevo con un descuento calculado previamente.
 
+    public Pedido(
+            Cliente cliente,
+            List<LineaPedido> lineas,
+            Promocion promocion,
+            long descuentoCentimos) {
+
+        this.idPedido = null;
+        setCliente(cliente);
+        this.promocion = promocion;
+        setFecha(LocalDateTime.now());
+        setEstadoInicial(EstadoPedido.CONFIRMADO);
+        setLineas(lineas);
+
+        this.subtotalCentimos = calcularSubtotal();
+
+        if (descuentoCentimos < 0
+                || descuentoCentimos > subtotalCentimos) {
+            throw new IllegalArgumentException(
+                    "El descuento no puede superar el subtotal del pedido.");
+        }
+
+        if (promocion == null && descuentoCentimos != 0) {
+            throw new IllegalArgumentException(
+                    "No se puede aplicar un descuento sin promoción.");
+        }
+
+        this.descuentoCentimos = descuentoCentimos;
+
+        this.totalCentimos = Math.subtractExact(
+                subtotalCentimos, descuentoCentimos);
+    }
+    
     //Constructor para recuperar un pedido existente.
      
     public Pedido(
