@@ -15,6 +15,10 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 
+import gamestore.modelo.Producto;
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Gestiona las operaciones de persistencia de las líneas de pedido.
  */
@@ -83,4 +87,63 @@ public class LineaPedidoDAO {
         throw new SQLException(
                 "No se pudo recuperar el identificador de la línea.");
     }
+    
+    //Obtiene todas las líneas pertenecientes a un pedido.
+
+    public List<LineaPedido> obtenerPorPedido(int idPedido)
+            throws SQLException {
+
+        if (idPedido <= 0) {
+            throw new IllegalArgumentException(
+                    "El identificador del pedido debe ser positivo.");
+        }
+
+        String sql = """
+                SELECT id_linea,
+                       id_producto,
+                       cantidad,
+                       precio_unitario_centimos
+                FROM linea_pedido
+                WHERE id_pedido = ?
+                ORDER BY id_linea;
+                """;
+
+        List<LineaPedido> lineas = new ArrayList<>();
+        ProductoDAO productoDAO = new ProductoDAO();
+
+        try (Connection conexion = ConexionBD.obtenerConexion();
+             PreparedStatement sentencia = conexion.prepareStatement(sql)) {
+
+            sentencia.setInt(1, idPedido);
+
+            try (ResultSet resultado = sentencia.executeQuery()) {
+
+                while (resultado.next()) {
+
+                    //Recuperar el producto asociado a la línea.
+
+                    int idProducto = resultado.getInt("id_producto");
+
+                    Producto producto = productoDAO.buscarPorId(idProducto)
+                            .orElseThrow(() -> new SQLException(
+                                    "No se encuentra el producto con ID "
+                                    + idProducto));
+
+                    //Reconstruir la línea del pedido.
+
+                    LineaPedido linea = new LineaPedido(
+                            resultado.getInt("id_linea"),
+                            producto,
+                            resultado.getInt("cantidad"),
+                            resultado.getLong("precio_unitario_centimos")
+                    );
+
+                    lineas.add(linea);
+                }
+            }
+        }
+
+        return List.copyOf(lineas);
+    }
+    
 }

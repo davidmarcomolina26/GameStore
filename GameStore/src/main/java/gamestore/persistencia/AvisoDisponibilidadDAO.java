@@ -149,4 +149,64 @@ public class AvisoDisponibilidadDAO {
             }
         }
     }
+    
+    //Marca como notificados todos los avisos pendientes de un producto.
+
+    public int marcarPendientesPorProducto(int idProducto)
+            throws SQLException {
+
+        if (idProducto <= 0) {
+            throw new IllegalArgumentException(
+                    "El identificador del producto debe ser positivo.");
+        }
+
+        String sql = """
+                UPDATE aviso_disponibilidad
+                SET estado = 'NOTIFICADO',
+                    fecha_notificacion = ?
+                WHERE id_producto = ?
+                  AND estado = 'PENDIENTE';
+                """;
+
+        try (Connection conexion = ConexionBD.obtenerConexion();
+             PreparedStatement sentencia = conexion.prepareStatement(sql)) {
+
+            sentencia.setString(1, LocalDateTime.now().toString());
+            sentencia.setInt(2, idProducto);
+
+            return sentencia.executeUpdate();
+        }
+    }
+    
+        //Comprueba si un cliente ya tiene un aviso pendiente para un producto.
+
+    public boolean existeAvisoPendiente(
+            int idCliente,
+            int idProducto) throws SQLException {
+
+        if (idCliente <= 0 || idProducto <= 0) {
+            throw new IllegalArgumentException(
+                    "Los identificadores deben ser positivos.");
+        }
+
+        String sql = """
+                SELECT 1
+                FROM aviso_disponibilidad
+                WHERE id_cliente = ?
+                  AND id_producto = ?
+                  AND estado = 'PENDIENTE'
+                LIMIT 1;
+                """;
+
+        try (Connection conexion = ConexionBD.obtenerConexion();
+             PreparedStatement sentencia = conexion.prepareStatement(sql)) {
+
+            sentencia.setInt(1, idCliente);
+            sentencia.setInt(2, idProducto);
+
+            try (ResultSet resultado = sentencia.executeQuery()) {
+                return resultado.next();
+            }
+        }
+    }
 }

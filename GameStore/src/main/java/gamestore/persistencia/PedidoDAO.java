@@ -28,6 +28,13 @@ import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
 
+import gamestore.modelo.Cliente;
+import java.time.LocalDateTime;
+
+import gamestore.modelo.ResumenVentas;
+import java.time.LocalDate;
+
+
 /**
  * Gestiona las operaciones de persistencia de los pedidos.
  */
@@ -401,5 +408,224 @@ public class PedidoDAO {
                 throw ex;
             }
         }
+    }
+    
+    //Obtiene todos los pedidos realizados por un cliente.
+    //También recupera las líneas y los datos de cada pedido.
+
+    public List<Pedido> obtenerPorCliente(int idCliente)
+            throws SQLException {
+
+        if (idCliente <= 0) {
+            throw new IllegalArgumentException(
+                    "El identificador del cliente debe ser positivo.");
+        }
+
+        //Recuperar los datos del cliente.
+
+        Cliente cliente = new ClienteDAO().buscarPorId(idCliente)
+                .orElseThrow(() -> new SQLException(
+                        "No se encuentra el cliente con ID " + idCliente));
+
+        String sql = """
+                SELECT id_pedido,
+                       id_promocion,
+                       fecha,
+                       estado,
+                       subtotal_centimos,
+                       descuento_centimos,
+                       total_centimos
+                FROM pedido
+                WHERE id_cliente = ?
+                ORDER BY fecha DESC;
+                """;
+
+        List<Pedido> pedidos = new ArrayList<>();
+
+        try (Connection conexion = ConexionBD.obtenerConexion();
+             PreparedStatement sentencia = conexion.prepareStatement(sql)) {
+
+            sentencia.setInt(1, idCliente);
+
+            try (ResultSet resultado = sentencia.executeQuery()) {
+
+                while (resultado.next()) {
+
+                    int idPedido = resultado.getInt("id_pedido");
+
+                    //Recuperar la promoción aplicada al pedido.
+
+                    int idPromocion = resultado.getInt("id_promocion");
+
+                    Promocion promocion = null;
+
+                    if (!resultado.wasNull()) {
+                        promocion = new PromocionDAO()
+                                .buscarPorId(idPromocion)
+                                .orElseThrow(() -> new SQLException(
+                                        "No se encuentra la promoción con ID "
+                                        + idPromocion));
+                    }
+
+                    //Recuperar las líneas del pedido.
+
+                    List<LineaPedido> lineas =
+                            lineaPedidoDAO.obtenerPorPedido(idPedido);
+
+                    //Reconstruir el pedido.
+
+                    Pedido pedido = new Pedido(
+                            idPedido,
+                            cliente,
+                            promocion,
+                            LocalDateTime.parse(
+                                    resultado.getString("fecha")),
+                            EstadoPedido.valueOf(
+                                    resultado.getString("estado")),
+                            lineas,
+                            resultado.getLong("subtotal_centimos"),
+                            resultado.getLong("descuento_centimos"),
+                            resultado.getLong("total_centimos")
+                    );
+
+                    pedidos.add(pedido);
+                }
+            }
+        }
+
+        return List.copyOf(pedidos);
+    }
+    
+    //Obtiene todos los pedidos registrados en GameStore.
+    //También recupera los clientes, promociones y líneas de cada pedido.
+
+    public List<Pedido> obtenerTodos() throws SQLException {
+
+        String sql = """
+                SELECT id_pedido,
+                       id_cliente,
+                       id_promocion,
+                       fecha,
+                       estado,
+                       subtotal_centimos,
+                       descuento_centimos,
+                       total_centimos
+                FROM pedido
+                ORDER BY fecha DESC;
+                """;
+
+        List<Pedido> pedidos = new ArrayList<>();
+
+        try (Connection conexion = ConexionBD.obtenerConexion();
+             PreparedStatement sentencia = conexion.prepareStatement(sql);
+             ResultSet resultado = sentencia.executeQuery()) {
+
+            while (resultado.next()) {
+
+                int idPedido = resultado.getInt("id_pedido");
+                int idCliente = resultado.getInt("id_cliente");
+
+                //Recuperar el cliente asociado al pedido.
+
+                Cliente cliente = new ClienteDAO().buscarPorId(idCliente)
+                        .orElseThrow(() -> new SQLException(
+                                "No se encuentra el cliente con ID "
+                                + idCliente));
+
+                //Recuperar la promoción aplicada al pedido.
+
+                int idPromocion = resultado.getInt("id_promocion");
+                boolean promocionNula = resultado.wasNull();
+
+                Promocion promocion = null;
+
+                if (!promocionNula) {
+                    promocion = new PromocionDAO()
+                            .buscarPorId(idPromocion)
+                            .orElseThrow(() -> new SQLException(
+                                    "No se encuentra la promoción con ID "
+                                    + idPromocion));
+                }
+
+                //Recuperar las líneas del pedido.
+
+                List<LineaPedido> lineas =
+                        lineaPedidoDAO.obtenerPorPedido(idPedido);
+
+                //Reconstruir el pedido.
+
+                Pedido pedido = new Pedido(
+                        idPedido,
+                        cliente,
+                        promocion,
+                        LocalDateTime.parse(
+                                resultado.getString("fecha")),
+                        EstadoPedido.valueOf(
+                                resultado.getString("estado")),
+                        lineas,
+                        resultado.getLong("subtotal_centimos"),
+                        resultado.getLong("descuento_centimos"),
+                        resultado.getLong("total_centimos")
+                );
+
+                pedidos.add(pedido);
+            }
+        }
+
+        return List.copyOf(pedidos);
+    }
+    
+    //Obtiene un resumen de las ventas realizadas durante un periodo.
+    //No se contabilizan los pedidos cancelados.
+
+    public ResumenVentas obtenerResumenVentas(
+            LocalDate fechaInicio,
+            LocalDate fechaFin) throws SQLException {
+
+        if (fechaInicio == null || fechaFin == null) {
+            throw new IllegalArgumentException(
+                    "Las fechas no pueden ser nulas.");
+        }
+
+        if (fechaFin.isBefore(fechaInicio)) {
+            throw new IllegalArgumentException(
+                    "La fecha de fin no puede ser anterior a la de inicio.");
+        }
+
+        String sql = """
+                SELECT COUNT(*) AS numero_pedidos,
+                       COALESCE(SUM(total_centimos), 0)
+                           AS facturacion_centimos
+                FROM pedido
+                WHERE estado <> 'CANCELADO'
+                  AND date(fecha) >= date(?)
+                  AND date(fecha) <= date(?);
+                """;
+
+        try (Connection conexion = ConexionBD.obtenerConexion();
+             PreparedStatement sentencia = conexion.prepareStatement(sql)) {
+
+            sentencia.setString(1, fechaInicio.toString());
+            sentencia.setString(2, fechaFin.toString());
+
+            try (ResultSet resultado = sentencia.executeQuery()) {
+
+                if (resultado.next()) {
+
+                    int numeroPedidos =
+                            resultado.getInt("numero_pedidos");
+
+                    long facturacionCentimos =
+                            resultado.getLong("facturacion_centimos");
+
+                    return new ResumenVentas(
+                            numeroPedidos,
+                            facturacionCentimos);
+                }
+            }
+        }
+
+        throw new SQLException(
+                "No se pudo obtener el resumen de ventas.");
     }
 }

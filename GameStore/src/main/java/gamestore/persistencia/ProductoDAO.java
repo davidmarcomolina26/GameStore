@@ -514,4 +514,510 @@ public class ProductoDAO {
             }
         }
     }
+    
+    //Registra un producto nuevo junto con sus datos específicos.
+    //Todas las operaciones se realizan dentro de una única transacción.
+
+    public void insertar(Producto producto) throws SQLException {
+
+        if (producto == null) {
+            throw new IllegalArgumentException(
+                    "El producto no puede ser nulo.");
+        }
+
+        if (producto.getIdProducto() != null) {
+            throw new IllegalArgumentException(
+                    "El producto ya está registrado.");
+        }
+
+        String sqlProducto = """
+                INSERT INTO producto (
+                    nombre,
+                    descripcion,
+                    marca,
+                    precio_centimos,
+                    stock,
+                    disponible,
+                    categoria
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?);
+                """;
+
+        try (Connection conexion = ConexionBD.obtenerConexion()) {
+
+            conexion.setAutoCommit(false);
+
+            try {
+                //Insertar los datos generales del producto.
+
+                try (PreparedStatement sentencia =
+                             conexion.prepareStatement(sqlProducto)) {
+
+                    sentencia.setString(1, producto.getNombre());
+                    sentencia.setString(2, producto.getDescripcion());
+                    sentencia.setString(3, producto.getMarca());
+                    sentencia.setLong(4, producto.getPrecioCentimos());
+                    sentencia.setInt(5, producto.getStock());
+                    sentencia.setInt(6, 1);
+                    sentencia.setString(7, producto.getCategoria().name());
+
+                    sentencia.executeUpdate();
+                }
+
+                //Recuperar el identificador generado por SQLite.
+
+                int idProducto = obtenerUltimoId(conexion);
+
+                //Insertar los datos específicos según el tipo de producto.
+
+                insertarDatosEspecificos(
+                        conexion,
+                        idProducto,
+                        producto);
+
+                conexion.commit();
+
+                //Asignar el identificador después de confirmar la transacción.
+
+                producto.asignarIdProducto(idProducto);
+
+            } catch (SQLException | RuntimeException ex) {
+
+                try {
+                    conexion.rollback();
+                } catch (SQLException errorRollback) {
+                    ex.addSuppressed(errorRollback);
+                }
+
+                throw ex;
+            }
+        }
+    }
+
+    //Inserta los datos específicos de cada tipo de producto.
+
+    private void insertarDatosEspecificos(
+            Connection conexion,
+            int idProducto,
+            Producto producto) throws SQLException {
+
+        switch (producto.getCategoria()) {
+
+            case VIDEOJUEGO:
+
+                if (!(producto instanceof Videojuego videojuego)) {
+                    throw new IllegalArgumentException(
+                            "Los datos del videojuego no son válidos.");
+                }
+
+                String sqlVideojuego = """
+                        INSERT INTO videojuego (
+                            id_producto,
+                            id_plataforma,
+                            genero,
+                            clasificacion_edad
+                        )
+                        VALUES (?, ?, ?, ?);
+                        """;
+
+                try (PreparedStatement sentencia =
+                             conexion.prepareStatement(sqlVideojuego)) {
+
+                    sentencia.setInt(1, idProducto);
+                    sentencia.setInt(
+                            2, videojuego.getPlataforma().getIdPlataforma());
+                    sentencia.setString(3, videojuego.getGenero());
+                    sentencia.setInt(
+                            4, videojuego.getClasificacionEdad());
+
+                    sentencia.executeUpdate();
+                }
+
+                break;
+
+            case CONSOLA:
+
+                if (!(producto instanceof Consola consola)) {
+                    throw new IllegalArgumentException(
+                            "Los datos de la consola no son válidos.");
+                }
+
+                String sqlConsola = """
+                        INSERT INTO consola (
+                            id_producto,
+                            id_plataforma,
+                            modelo,
+                            almacenamiento_gb
+                        )
+                        VALUES (?, ?, ?, ?);
+                        """;
+
+                try (PreparedStatement sentencia =
+                             conexion.prepareStatement(sqlConsola)) {
+
+                    sentencia.setInt(1, idProducto);
+                    sentencia.setInt(
+                            2, consola.getPlataforma().getIdPlataforma());
+                    sentencia.setString(3, consola.getModelo());
+                    sentencia.setInt(
+                            4, consola.getAlmacenamientoGb());
+
+                    sentencia.executeUpdate();
+                }
+
+                break;
+
+            case ACCESORIO:
+
+                if (!(producto instanceof Accesorio accesorio)) {
+                    throw new IllegalArgumentException(
+                            "Los datos del accesorio no son válidos.");
+                }
+
+                String sqlAccesorio = """
+                        INSERT INTO accesorio (
+                            id_producto,
+                            tipo
+                        )
+                        VALUES (?, ?);
+                        """;
+
+                try (PreparedStatement sentencia =
+                             conexion.prepareStatement(sqlAccesorio)) {
+
+                    sentencia.setInt(1, idProducto);
+                    sentencia.setString(2, accesorio.getTipo());
+
+                    sentencia.executeUpdate();
+                }
+
+                //Registrar las plataformas compatibles con el accesorio.
+
+                String sqlCompatibilidad = """
+                        INSERT INTO accesorio_plataforma (
+                            id_producto,
+                            id_plataforma
+                        )
+                        VALUES (?, ?);
+                        """;
+
+                try (PreparedStatement sentencia =
+                             conexion.prepareStatement(sqlCompatibilidad)) {
+
+                    for (Plataforma plataforma
+                            : accesorio.getPlataformasCompatibles()) {
+
+                        if (plataforma.getIdPlataforma() == null) {
+                            throw new IllegalArgumentException(
+                                    "Las plataformas deben estar registradas.");
+                        }
+
+                        sentencia.setInt(1, idProducto);
+                        sentencia.setInt(
+                                2, plataforma.getIdPlataforma());
+
+                        sentencia.executeUpdate();
+                    }
+                }
+
+                break;
+
+            default:
+
+                throw new IllegalArgumentException(
+                        "Categoría de producto no válida.");
+        }
+    }
+
+    //Recupera el último identificador generado por SQLite.
+
+    private int obtenerUltimoId(Connection conexion)
+            throws SQLException {
+
+        String sql = "SELECT last_insert_rowid();";
+
+        try (PreparedStatement sentencia =
+                     conexion.prepareStatement(sql);
+             ResultSet resultado = sentencia.executeQuery()) {
+
+            if (resultado.next()) {
+                return resultado.getInt(1);
+            }
+        }
+
+        throw new SQLException(
+                "No se pudo recuperar el identificador del producto.");
+    }
+    
+    //Modifica un producto existente y sus datos específicos.
+    //Todas las operaciones se realizan dentro de una única transacción.
+
+    public void actualizar(Producto producto) throws SQLException {
+
+        if (producto == null) {
+            throw new IllegalArgumentException(
+                    "El producto no puede ser nulo.");
+        }
+
+        if (producto.getIdProducto() == null) {
+            throw new IllegalArgumentException(
+                    "El producto debe estar registrado.");
+        }
+
+        String sqlProducto = """
+                UPDATE producto
+                SET nombre = ?,
+                    descripcion = ?,
+                    marca = ?,
+                    precio_centimos = ?,
+                    stock = ?,
+                    disponible = ?
+                WHERE id_producto = ?
+                  AND categoria = ?;
+                """;
+
+        try (Connection conexion = ConexionBD.obtenerConexion()) {
+
+            conexion.setAutoCommit(false);
+
+            try {
+                //Actualizar los datos generales del producto.
+
+                try (PreparedStatement sentencia =
+                             conexion.prepareStatement(sqlProducto)) {
+
+                    sentencia.setString(1, producto.getNombre());
+                    sentencia.setString(2, producto.getDescripcion());
+                    sentencia.setString(3, producto.getMarca());
+                    sentencia.setLong(4, producto.getPrecioCentimos());
+                    sentencia.setInt(5, producto.getStock());
+                    sentencia.setInt(6, producto.isDisponible() ? 1 : 0);
+                    sentencia.setInt(7, producto.getIdProducto());
+                    sentencia.setString(8, producto.getCategoria().name());
+
+                    if (sentencia.executeUpdate() != 1) {
+                        throw new SQLException(
+                                "No se encuentra el producto que se desea modificar.");
+                    }
+                }
+
+                //Actualizar los datos específicos del producto.
+
+                actualizarDatosEspecificos(
+                        conexion,
+                        producto);
+
+                conexion.commit();
+
+            } catch (SQLException | RuntimeException ex) {
+
+                try {
+                    conexion.rollback();
+                } catch (SQLException errorRollback) {
+                    ex.addSuppressed(errorRollback);
+                }
+
+                throw ex;
+            }
+        }
+    }
+
+    //Actualiza los datos específicos según el tipo de producto.
+
+    private void actualizarDatosEspecificos(
+            Connection conexion,
+            Producto producto) throws SQLException {
+
+        int idProducto = producto.getIdProducto();
+
+        switch (producto.getCategoria()) {
+
+            case VIDEOJUEGO:
+
+                if (!(producto instanceof Videojuego videojuego)) {
+                    throw new IllegalArgumentException(
+                            "Los datos del videojuego no son válidos.");
+                }
+
+                if (videojuego.getPlataforma().getIdPlataforma() == null) {
+                    throw new IllegalArgumentException(
+                            "La plataforma debe estar registrada.");
+                }
+
+                String sqlVideojuego = """
+                        UPDATE videojuego
+                        SET id_plataforma = ?,
+                            genero = ?,
+                            clasificacion_edad = ?
+                        WHERE id_producto = ?;
+                        """;
+
+                try (PreparedStatement sentencia =
+                             conexion.prepareStatement(sqlVideojuego)) {
+
+                    sentencia.setInt(
+                            1, videojuego.getPlataforma().getIdPlataforma());
+                    sentencia.setString(2, videojuego.getGenero());
+                    sentencia.setInt(
+                            3, videojuego.getClasificacionEdad());
+                    sentencia.setInt(4, idProducto);
+
+                    if (sentencia.executeUpdate() != 1) {
+                        throw new SQLException(
+                                "No se pudieron actualizar los datos del videojuego.");
+                    }
+                }
+
+                break;
+
+            case CONSOLA:
+
+                if (!(producto instanceof Consola consola)) {
+                    throw new IllegalArgumentException(
+                            "Los datos de la consola no son válidos.");
+                }
+
+                if (consola.getPlataforma().getIdPlataforma() == null) {
+                    throw new IllegalArgumentException(
+                            "La plataforma debe estar registrada.");
+                }
+
+                String sqlConsola = """
+                        UPDATE consola
+                        SET id_plataforma = ?,
+                            modelo = ?,
+                            almacenamiento_gb = ?
+                        WHERE id_producto = ?;
+                        """;
+
+                try (PreparedStatement sentencia =
+                             conexion.prepareStatement(sqlConsola)) {
+
+                    sentencia.setInt(
+                            1, consola.getPlataforma().getIdPlataforma());
+                    sentencia.setString(2, consola.getModelo());
+                    sentencia.setInt(
+                            3, consola.getAlmacenamientoGb());
+                    sentencia.setInt(4, idProducto);
+
+                    if (sentencia.executeUpdate() != 1) {
+                        throw new SQLException(
+                                "No se pudieron actualizar los datos de la consola.");
+                    }
+                }
+
+                break;
+
+            case ACCESORIO:
+
+                if (!(producto instanceof Accesorio accesorio)) {
+                    throw new IllegalArgumentException(
+                            "Los datos del accesorio no son válidos.");
+                }
+
+                //Comprobar que todas las plataformas estén registradas.
+
+                for (Plataforma plataforma
+                        : accesorio.getPlataformasCompatibles()) {
+
+                    if (plataforma.getIdPlataforma() == null) {
+                        throw new IllegalArgumentException(
+                                "Las plataformas deben estar registradas.");
+                    }
+                }
+
+                String sqlAccesorio = """
+                        UPDATE accesorio
+                        SET tipo = ?
+                        WHERE id_producto = ?;
+                        """;
+
+                try (PreparedStatement sentencia =
+                             conexion.prepareStatement(sqlAccesorio)) {
+
+                    sentencia.setString(1, accesorio.getTipo());
+                    sentencia.setInt(2, idProducto);
+
+                    if (sentencia.executeUpdate() != 1) {
+                        throw new SQLException(
+                                "No se pudieron actualizar los datos del accesorio.");
+                    }
+                }
+
+                //Eliminar las compatibilidades anteriores.
+
+                String sqlEliminar = """
+                        DELETE FROM accesorio_plataforma
+                        WHERE id_producto = ?;
+                        """;
+
+                try (PreparedStatement sentencia =
+                             conexion.prepareStatement(sqlEliminar)) {
+
+                    sentencia.setInt(1, idProducto);
+                    sentencia.executeUpdate();
+                }
+
+                //Registrar las nuevas plataformas compatibles.
+
+                String sqlCompatibilidad = """
+                        INSERT INTO accesorio_plataforma (
+                            id_producto,
+                            id_plataforma
+                        )
+                        VALUES (?, ?);
+                        """;
+
+                try (PreparedStatement sentencia =
+                             conexion.prepareStatement(sqlCompatibilidad)) {
+
+                    for (Plataforma plataforma
+                            : accesorio.getPlataformasCompatibles()) {
+
+                        sentencia.setInt(1, idProducto);
+                        sentencia.setInt(
+                                2, plataforma.getIdPlataforma());
+
+                        sentencia.executeUpdate();
+                    }
+                }
+
+                break;
+
+            default:
+
+                throw new IllegalArgumentException(
+                        "Categoría de producto no válida.");
+        }
+    }
+    
+    //Cambia la disponibilidad de un producto en el catálogo.
+
+    public void cambiarDisponibilidad(
+            int idProducto,
+            boolean disponible) throws SQLException {
+
+        if (idProducto <= 0) {
+            throw new IllegalArgumentException(
+                    "El identificador debe ser positivo.");
+        }
+
+        String sql = """
+                UPDATE producto
+                SET disponible = ?
+                WHERE id_producto = ?;
+                """;
+
+        try (Connection conexion = ConexionBD.obtenerConexion();
+             PreparedStatement sentencia = conexion.prepareStatement(sql)) {
+
+            sentencia.setInt(1, disponible ? 1 : 0);
+            sentencia.setInt(2, idProducto);
+
+            if (sentencia.executeUpdate() != 1) {
+                throw new SQLException(
+                        "No se encuentra el producto con ID " + idProducto);
+            }
+        }
+    }
 }

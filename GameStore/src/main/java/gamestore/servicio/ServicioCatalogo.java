@@ -29,14 +29,18 @@ public class ServicioCatalogo {
         this.productoDAO = new ProductoDAO();
     }
 
-    //Obtiene todos los productos del catálogo.
-     
+       //Obtiene todos los productos disponibles del catálogo.
+
     public List<Producto> obtenerCatalogo() throws SQLException {
-        return productoDAO.obtenerTodos();
+
+        return productoDAO.obtenerTodos()
+                .stream()
+                .filter(Producto::isDisponible)
+                .toList();
     }
 
-    //Busca un producto por su identificador.
-   
+    //Busca un producto disponible por su identificador.
+
     public Optional<Producto> buscarProductoPorId(int idProducto)
             throws SQLException {
 
@@ -45,19 +49,23 @@ public class ServicioCatalogo {
                     "El identificador debe ser positivo.");
         }
 
-        return productoDAO.buscarPorId(idProducto);
+        return productoDAO.buscarPorId(idProducto)
+                .filter(Producto::isDisponible);
     }
 
-    //Busca productos por nombre, marca o descripción.
-   
+    //Busca productos disponibles por nombre, marca o descripción.
+
     public List<Producto> buscarProductos(String texto)
             throws SQLException {
 
-        return productoDAO.buscarPorTexto(texto);
+        return productoDAO.buscarPorTexto(texto)
+                .stream()
+                .filter(Producto::isDisponible)
+                .toList();
     }
 
-    //Filtra el catálogo por categoría.
-     
+    //Filtra los productos disponibles por categoría.
+
     public List<Producto> obtenerProductosPorCategoria(
             CategoriaProducto categoria) throws SQLException {
 
@@ -66,6 +74,9 @@ public class ServicioCatalogo {
                     "La categoría no puede ser nula.");
         }
 
-        return productoDAO.obtenerPorCategoria(categoria);
+        return productoDAO.obtenerPorCategoria(categoria)
+                .stream()
+                .filter(Producto::isDisponible)
+                .toList();
     }
 }

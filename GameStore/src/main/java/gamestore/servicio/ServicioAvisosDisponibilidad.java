@@ -64,6 +64,17 @@ public class ServicioAvisosDisponibilidad {
                     "El producto todavía tiene unidades disponibles.");
         }
 
+        //Comprobar si ya existe un aviso pendiente para este producto.
+
+        boolean existeAviso = avisoDAO.existeAvisoPendiente(
+                cliente.getIdUsuario(),
+                producto.getIdProducto());
+
+        if (existeAviso) {
+            throw new IllegalStateException(
+                    "Ya tienes una solicitud pendiente para este producto.");
+        }
+
         //Crear y registrar el aviso.
 
         AvisoDisponibilidad aviso =
@@ -73,7 +84,7 @@ public class ServicioAvisosDisponibilidad {
 
         return aviso;
     }
-
+    
     //Marca un aviso como notificado.
 
     public void marcarNotificado(

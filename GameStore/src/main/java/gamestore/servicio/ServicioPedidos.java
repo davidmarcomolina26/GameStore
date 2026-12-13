@@ -23,6 +23,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+
 /**
  * Gestiona la lógica de negocio relacionada con los pedidos.
  */
@@ -216,5 +217,31 @@ public class ServicioPedidos {
         //Actualizar el objeto Java.
 
         pedido.cambiarEstado(nuevoEstado);
+    }
+    
+    //Obtiene el historial de pedidos de un cliente.
+    //Solamente permite consultar el historial de clientes registrados y activos.
+
+    public List<Pedido> obtenerHistorialPedidos(
+            Cliente cliente) throws SQLException {
+
+        if (cliente == null) {
+            throw new IllegalArgumentException(
+                    "El cliente no puede ser nulo.");
+        }
+
+        if (cliente.getIdUsuario() == null) {
+            throw new IllegalArgumentException(
+                    "El cliente debe estar registrado.");
+        }
+
+        if (!cliente.isActivo()) {
+            throw new IllegalStateException(
+                    "La cuenta del cliente está desactivada.");
+        }
+
+        //Recuperar los pedidos del cliente desde la base de datos.
+
+        return pedidoDAO.obtenerPorCliente(cliente.getIdUsuario());
     }
 }
